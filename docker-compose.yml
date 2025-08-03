@@ -1,0 +1,91 @@
+version: '3.8'
+services:
+  frontend-nodejs:
+    build: ./frontend-nodejs
+    environment:
+      OTEL_RESOURCE_ATTRIBUTES: service.name=frontend-nodejs
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports:
+      - "3000:3000"
+    depends_on:
+      - bff-java
+      - otel-collector
+
+  bff-java:
+    build: ./bff-java
+    environment:
+      OTEL_RESOURCE_ATTRIBUTES: service.name=bff-java
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports:
+      - "8080:8080"
+    depends_on:
+      - backend-python
+      - otel-collector
+
+  backend-python:
+    build: ./backend-python
+    environment:
+      OTEL_RESOURCE_ATTRIBUTES: service.name=backend-python
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports:
+      - "5000:5000"
+    depends_on:
+      - otel-collector
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    user: "0:0"
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro  # ro --> read only
+      - /var/run/docker.sock:/var/run/docker.sock:ro  # ✅ Needed for metadata enrichment (optional but recommended)
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    ports:
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    privileged: true
+    depends_on:
+      - tempo
+    restart: always
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    depends_on:
+      - otel-collector
+
+  loki:
+    image: grafana/loki:latest
+    ports:
+      - "3100:3100"
+
+  tempo:
+    image: grafana/tempo:latest
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    volumes:
+      - ./tempo/tempo.yml:/etc/tempo/tempo.yml
+    ports:
+      - "3200:3200"
+      - "4317"
+      - "4318"
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      - "GF_AUTH_DISABLE_LOGIN_FORM=true"
+      - "GF_AUTH_ANONYMOUS_ENABLED=true"
+      - "GF_AUTH_ANONYMOUS_ORG_ROLE=Admin"
+    ports:
+      - "3001:3000"
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
+    depends_on:
+      - prometheus
+      - loki
+      - tempo

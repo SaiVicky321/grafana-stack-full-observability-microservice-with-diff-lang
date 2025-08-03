@@ -1,0 +1,59 @@
+receivers:
+  filelog:
+    include: [ /var/lib/docker/containers/*/*.log ]
+    start_at: beginning
+    operators:
+      - type: json_parser
+        parse_from: body
+        timestamp:
+          parse_from: attributes.time
+          layout_type: gotime
+          layout: 2006-01-02T15:04:05Z07:00
+      - type: regex_parser
+        regex: '"container_name":"(?P<service_name>three-tier-app_frontend-nodejs_1|three-tier-app_bff-java_1|three-tier-app_backend-python_1)"'
+        parse_from: body
+        operators:
+          - type: add
+            field: attributes.service.name
+            value: '$service_name'
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+  otlphttp/logs:
+    endpoint: http://loki:3100/otlp
+    tls:
+      insecure: true
+  otlp:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [filelog,otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/logs]
